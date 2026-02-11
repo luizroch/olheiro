@@ -147,18 +147,15 @@ function generateRecommendations(ownData, competitorData, channelMetrics) {
         const topThemes = themes.slice(0, 5);
         for (let i = 0; i < Math.min(topThemes.length, 3); i++) {
             const theme = topThemes[i];
-            const relatedVideos = topVideos.filter(v =>
-                v.title.toLowerCase().includes(theme.word)
-            );
-            const avgViews = relatedVideos.length > 0
-                ? Math.round(relatedVideos.reduce((sum, v) => sum + (v.stats?.viewCount || 0), 0) / relatedVideos.length)
+            const avgViews = theme.count > 0
+                ? Math.round(theme.totalViews / theme.count)
                 : 0;
 
             recommendations.push({
                 priority: 'high',
-                title: `Criar conteúdo sobre "${theme.word}"`,
-                reason: `${relatedVideos.length} vídeo(s) dos concorrentes sobre este tema com média de ${formatNumber(avgViews)} views.`,
-                basedOn: relatedVideos.map(v => v.title).slice(0, 2),
+                title: `Reagir a: "${theme.word}"`,
+                reason: `${theme.count} vídeo(s) dos concorrentes sobre este conteúdo com média de ${formatNumber(avgViews)} views.`,
+                basedOn: theme.videos ? theme.videos.map(v => v.videoTitle).slice(0, 2) : [],
                 potentialViews: avgViews,
             });
         }
@@ -227,6 +224,7 @@ function generateRecommendations(ownData, competitorData, channelMetrics) {
 }
 
 function extractThemes(videos) {
+    // Palavras genéricas + palavras comuns de nicho de react/reação que não indicam o CONTEÚDO
     const stopWords = new Set([
         'o', 'a', 'os', 'as', 'um', 'uma', 'de', 'do', 'da', 'dos', 'das',
         'em', 'no', 'na', 'nos', 'nas', 'por', 'para', 'com', 'sem', 'sob',
@@ -238,29 +236,104 @@ function extractThemes(videos) {
         'eu', 'ele', 'ela', 'você', 'nós', 'eles', 'elas',
         'esse', 'essa', 'este', 'esta', 'isso', 'isto', 'aquele', 'aquela',
         'foi', 'vai', 'ter', 'ser', 'está', 'era', 'tem', 'são', 'sobre',
+        // Palavras genéricas de nicho react/reação/YouTube
+        'react', 'reacts', 'reaction', 'reactions', 'reacting', 'reagindo',
+        'reagiu', 'reagiram', 'reage', 'reação', 'reações',
+        'video', 'vídeo', 'videos', 'vídeos', 'clipe', 'clipes',
+        'clip', 'clips', 'official', 'oficial', 'music', 'musica', 'música',
+        'primeiro', 'primeira', 'vez', 'parte', 'part', 'episode',
+        'episódio', 'episodio', 'cap', 'capitulo', 'capítulo',
+        'temporada', 'season', 'trailer', 'review', 'análise', 'analise',
+        'melhor', 'melhores', 'best', 'worst', 'pior', 'piores',
+        'top', 'novo', 'nova', 'new', 'feat', 'vol',
     ]);
 
-    const wordCount = {};
+    // Extrair o ASSUNTO/CONTEÚDO dos títulos, não palavras soltas
+    const topics = [];
 
     for (const video of videos) {
-        const words = video.title.toLowerCase()
-            .replace(/[^\w\sàáâãéêíóôõúç]/g, ' ')
-            .split(/\s+/)
-            .filter(w => w.length > 2 && !stopWords.has(w));
+        const title = video.title;
 
-        const seen = new Set();
-        for (const word of words) {
-            if (!seen.has(word)) {
-                wordCount[word] = (wordCount[word] || 0) + 1;
-                seen.add(word);
+        // Tentar extrair o conteúdo entre separadores comuns (|, -, :)
+        const segments = title.split(/[|]/).map(s => s.trim()).filter(Boolean);
+
+        for (const segment of segments) {
+            // Limpar o segmento removendo palavras de nicho
+            const cleaned = segment
+                .replace(/\b(react|reacts|reaction|reagindo|reagiu|reage|reação)\b/gi, '')
+                .replace(/\b(primeiro|primeira|vez|parte|part)\s*\d*/gi, '')
+                .replace(/[^\w\sàáâãéêíóôõúç'-]/g, ' ')
+                .replace(/\s+/g, ' ')
+                .trim();
+
+            // Se o segmento limpo tem conteúdo significativo (não é só nome de canal)
+            if (cleaned.length > 3 && !isChannelName(cleaned, videos)) {
+                topics.push({
+                    topic: cleaned,
+                    videoTitle: title,
+                    views: video.stats?.viewCount || 0,
+                    channelTitle: video.channelTitle,
+                });
             }
         }
     }
 
-    return Object.entries(wordCount)
-        .map(([word, count]) => ({ word, count }))
-        .filter(t => t.count >= 2)
-        .sort((a, b) => b.count - a.count);
+    // Agrupar tópicos similares
+    const groupedTopics = groupSimilarTopics(topics);
+
+    return groupedTopics;
+}
+
+// Verifica se um texto parece ser nome de canal
+function isChannelName(text, videos) {
+    const channelNames = [...new Set(videos.map(v => (v.channelTitle || '').toLowerCase()))];
+    const lower = text.toLowerCase().trim();
+    return channelNames.some(name =>
+        lower === name ||
+        lower.includes(name) ||
+        name.includes(lower)
+    );
+}
+
+// Agrupa tópicos similares baseado em palavras em comum
+function groupSimilarTopics(topics) {
+    const groups = [];
+    const used = new Set();
+
+    for (let i = 0; i < topics.length; i++) {
+        if (used.has(i)) continue;
+
+        const group = {
+            word: topics[i].topic,
+            videos: [topics[i]],
+            totalViews: topics[i].views,
+            count: 1,
+        };
+        used.add(i);
+
+        const wordsA = new Set(topics[i].topic.toLowerCase().split(/\s+/).filter(w => w.length > 2));
+
+        for (let j = i + 1; j < topics.length; j++) {
+            if (used.has(j)) continue;
+
+            const wordsB = new Set(topics[j].topic.toLowerCase().split(/\s+/).filter(w => w.length > 2));
+            const overlap = [...wordsA].filter(w => wordsB.has(w)).length;
+            const similarity = overlap / Math.min(wordsA.size, wordsB.size);
+
+            if (similarity >= 0.4 || topics[i].topic.toLowerCase().includes(topics[j].topic.toLowerCase()) || topics[j].topic.toLowerCase().includes(topics[i].topic.toLowerCase())) {
+                group.videos.push(topics[j]);
+                group.totalViews += topics[j].views;
+                group.count++;
+                used.add(j);
+            }
+        }
+
+        groups.push(group);
+    }
+
+    return groups
+        .sort((a, b) => b.totalViews - a.totalViews)
+        .slice(0, 10);
 }
 
 function formatNumber(num) {
