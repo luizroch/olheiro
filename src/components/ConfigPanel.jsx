@@ -1,11 +1,30 @@
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
+
+const STORAGE_KEY = 'youtube-olheiro-config';
+
+function loadSaved() {
+    try {
+        const data = JSON.parse(localStorage.getItem(STORAGE_KEY));
+        return data || {};
+    } catch { return {}; }
+}
+
+function saveConfig(data) {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
+}
 
 export default function ConfigPanel({ onAnalyze, loading }) {
-    const [apiKey, setApiKey] = useState('');
-    const [ownChannel, setOwnChannel] = useState('');
-    const [competitors, setCompetitors] = useState(['']);
-    const [videoCount, setVideoCount] = useState(5);
-    const [daysPeriod, setDaysPeriod] = useState(7);
+    const saved = loadSaved();
+    const [apiKey, setApiKey] = useState(saved.apiKey || '');
+    const [ownChannel, setOwnChannel] = useState(saved.ownChannel || '');
+    const [competitors, setCompetitors] = useState(saved.competitors?.length ? saved.competitors : ['']);
+    const [videoCount, setVideoCount] = useState(saved.videoCount || 5);
+    const [daysPeriod, setDaysPeriod] = useState(saved.daysPeriod || 7);
+
+    // Salvar sempre que mudar
+    useEffect(() => {
+        saveConfig({ apiKey, ownChannel, competitors, videoCount, daysPeriod });
+    }, [apiKey, ownChannel, competitors, videoCount, daysPeriod]);
 
     const addCompetitor = () => {
         setCompetitors([...competitors, '']);
